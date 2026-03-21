@@ -1,5 +1,7 @@
 # swimmer
 
+## Just Keep Swimming 
+
 A **Single-Writer Multi-Reader** (SWMR) channel built for speed, not strict consistency.
 
 Designed for high-rate single-producer workloads — sensor pipelines, game state, telemetry — where
