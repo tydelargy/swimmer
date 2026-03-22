@@ -1,6 +1,6 @@
 # swimmer
 
-## Just Keep Swimming 
+## Just Keep Swimming
 
 A **Single-Writer Multi-Reader** (SWMR) channel built for speed, not strict consistency.
 
