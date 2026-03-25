@@ -40,7 +40,7 @@ struct CachePadded<T>(T);
 /// holds `&mut self`, it is the *only* thread that ever writes `seq`, so the
 /// RMW atomicity of `fetch_add` is not needed — correctness is preserved.
 struct Inner<T> {
-    seq:  CachePadded<AtomicUsize>,
+    seq: CachePadded<AtomicUsize>,
     data: CachePadded<UnsafeCell<MaybeUninit<T>>>,
 }
 
@@ -60,7 +60,7 @@ impl<T> Drop for Inner<T> {
 
 /// The sole writer. Not `Clone`; only one writer may exist per channel.
 pub struct Writer<T> {
-    inner:    Arc<Inner<T>>,
+    inner: Arc<Inner<T>>,
     /// Writer-local sequence counter.  Starts at 2; increments by 2 on each
     /// write.  `next_seq - 1` is odd (in-progress marker); `next_seq` is even
     /// (stable marker).  Keeping this local means the writer never reads back
@@ -71,7 +71,7 @@ pub struct Writer<T> {
 /// A reader. `Clone`-able; each clone owns an independent cache of the last
 /// successfully observed value.
 pub struct Reader<T> {
-    inner:  Arc<Inner<T>>,
+    inner: Arc<Inner<T>>,
     /// Last known-good value. Returned when a write is in progress (`read()`)
     /// or used as the return slot after a verified copy (`read()` / `read_fresh()`).
     cached: T,
@@ -88,11 +88,17 @@ unsafe impl<T: Copy + Send> Send for Reader<T> {}
 /// cache and can be moved to a separate thread.
 pub fn new<T: Copy>(initial: T) -> (Writer<T>, Reader<T>) {
     let inner = Arc::new(Inner {
-        seq:  CachePadded(AtomicUsize::new(0)),
+        seq: CachePadded(AtomicUsize::new(0)),
         data: CachePadded(UnsafeCell::new(MaybeUninit::new(initial))),
     });
-    let writer = Writer { inner: Arc::clone(&inner), next_seq: 2 };
-    let reader = Reader { inner, cached: initial };
+    let writer = Writer {
+        inner: Arc::clone(&inner),
+        next_seq: 2,
+    };
+    let reader = Reader {
+        inner,
+        cached: initial,
+    };
     (writer, reader)
 }
 
@@ -108,6 +114,7 @@ impl<T: Copy + Send> Writer<T> {
     ///
     /// Readers that call `read()` concurrently may observe the previous value;
     /// readers that call `read_fresh()` will spin until the write completes.
+    #[inline(always)]
     pub fn write(&mut self, val: T) {
         // Mark write in progress (seq → odd).
         // Release: ensures the data store below is not reordered before this.
@@ -137,6 +144,7 @@ impl<T: Copy + Send> Reader<T> {
     ///   races with the copy the previous stable value is returned instead.
     ///
     /// At most one write behind; no torn reads are possible.
+    #[inline(always)]
     pub fn read(&mut self) -> &T {
         let seq = self.inner.seq.0.load(Ordering::Acquire);
 
@@ -175,12 +183,18 @@ impl<T: Copy + Send> Reader<T> {
     /// (uncontended) snapshot can be obtained.
     ///
     /// Prefer `read()` on hot paths where stale data is acceptable.
+    #[inline(always)]
     pub fn read_fresh(&mut self) -> &T {
         loop {
             let seq = self.inner.seq.0.load(Ordering::Acquire);
 
             if seq & 1 == 1 {
-                hint::spin_loop();
+                // Write in progress: pace the spin to reduce bus traffic.
+                // Without this backoff the tight inlined loop hammers the seq
+                // cache line across all reader cores simultaneously.
+                for _ in 0..8 {
+                    hint::spin_loop();
+                }
                 continue;
             }
 
@@ -189,12 +203,15 @@ impl<T: Copy + Send> Reader<T> {
             let tmp: T = unsafe { (*self.inner.data.0.get()).assume_init_read() };
             fence(Ordering::Acquire);
 
-            if self.inner.seq.0.load(Ordering::Acquire) == seq {
+            if self.inner.seq.0.load(Ordering::Relaxed) == seq {
                 self.cached = tmp;
                 return &self.cached;
             }
 
-            hint::spin_loop();
+            // Seq changed mid-copy: a write raced us.  Back off before retry.
+            for _ in 0..8 {
+                hint::spin_loop();
+            }
         }
     }
 }
@@ -202,7 +219,7 @@ impl<T: Copy + Send> Reader<T> {
 impl<T: Copy> Clone for Reader<T> {
     fn clone(&self) -> Self {
         Reader {
-            inner:  Arc::clone(&self.inner),
+            inner: Arc::clone(&self.inner),
             cached: self.cached,
         }
     }
@@ -302,12 +319,27 @@ mod tests {
             z: f32,
         }
 
-        let init = Sensor { x: 0.0, y: 0.0, z: 0.0 };
+        let init = Sensor {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
         let (mut w, mut r) = new(init);
 
-        w.write(Sensor { x: 1.0, y: 2.0, z: 3.0 });
+        w.write(Sensor {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+        });
         let v = *r.read_fresh();
-        assert_eq!(v, Sensor { x: 1.0, y: 2.0, z: 3.0 });
+        assert_eq!(
+            v,
+            Sensor {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0
+            }
+        );
     }
 
     #[test]
