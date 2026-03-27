@@ -199,6 +199,22 @@ Inner<T> {                     // heap-allocated, Arc-shared
 }
 ```
 
+## Running benchmarks
+
+Two frameworks are used, each for what it measures best:
+
+| File | Framework | Run |
+| ---- | --------- | --- |
+| `benches/baseline.rs` | iai-callgrind (instruction counts + cache metrics) | `cargo bench --bench baseline` |
+| `benches/payload.rs` | iai-callgrind (payload size scaling) | `cargo bench --bench payload` |
+| `benches/contention.rs` | Criterion (wall-clock; concurrent/contention) | `cargo bench --bench contention` |
+
+**iai-callgrind setup (one-time):**
+```bash
+# Requires valgrind >= 3.20
+cargo install iai-callgrind-runner
+```
+
 ## Benchmark results
 
 Measured with `T = Sensor { x: f32, y: f32, z: f32, seq: u32 }` (16 bytes).

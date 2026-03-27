@@ -6,9 +6,24 @@ edition = "2024"
 [dependencies]
 
 [dev-dependencies]
-criterion   = { version = "0.5", features = ["html_reports"] }
-parking_lot = "0.12"
+criterion      = { version = "0.5", features = ["html_reports"] }
+iai-callgrind  = "0.16"
+parking_lot    = "0.12"
 
+# iai-callgrind benchmarks (instruction counts + cache metrics via Valgrind/Callgrind)
+# Requires: valgrind >= 3.20 and `cargo install iai-callgrind-runner`
+[[bench]]
+name    = "baseline"
+harness = false
+
+[[bench]]
+name    = "payload"
+harness = false
+
+# Criterion benchmarks (wall-clock; correct tool for contention/cache-coherence measurement)
 [[bench]]
 name    = "contention"
 harness = false
+
+[profile.bench]
+debug = true
